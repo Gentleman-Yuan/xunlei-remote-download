@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "迅雷-远程下载",
+  "version": "2.0.0",
+  "description": "迅雷远程下载：左键原生面板用本机同步快照无闪首帧、后台实时刷新；右键把链接、裸哈希或种子附件直接发送到锚定工具栏的面板，确认时展开更大的官方界面。",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "contextMenus"],
+  "host_permissions": ["https://pan.xunlei.com/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://pan.xunlei.com/yc*"],
+      "js": ["link-utils.js", "upload-agent.js", "remote-snapshot.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "迅雷-远程下载",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvUxbrcZhcC70BKXr2J4VpB0YxM+mCwaFsTehl2HDenrPlsLwVI30XAKCYEQOB+PG8gfTIwLzEzVtZBSYojq3GOyoVMJ7ebRC1g85b03CYHmOtYV8TCS8I3CC3yGQcxZKb0N9/XpEIW/uqu/YpqchC0+fk1AfXxFt/BjfmukyeQOX/jrY4zaL5XKq9Hi+W776vt6wfeXDCSqTkGWXplFaEhRr4BDNxuPwtIQkzm8h7lstipzNnR8wsPcGqTsgEo8Fn0nTtduB3kJm67CkqqXcdnebH/T86Jwao+QSIFuGwUmXRhUYxGDCkXO1BNlZt4DDg/8vuFQoDQ5x2aj0XrHtXQIDAQAB"
+}

@@ -1,0 +1,167 @@
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+}
+
+html,
+body {
+  /*
+   * 原生 action popup 没有独立窗口尺寸，由内容决定，最高 600px。
+   * 官方设计稿 400×647.06 按 600px 高完整显示时等比宽度为 371px；
+   * 面板直接采用 371×600，官方页 cover 铺满，不留两侧白边。
+   */
+  width: 371px;
+  height: 600px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.remote-frame {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 400px;
+  height: 647.06px; /* 550 / 0.85 */
+  border: 0;
+  background: #ffffff;
+  transform: scale(0.85);
+  transform-origin: 0 0;
+}
+
+/*
+ * 打开第一帧直接呈现本机保存的已登录界面快照；首次使用/暂无快照时只露出中性品牌
+ * 背景，不展示登录页，也不显示任何加载文案/骨架。该层不可点击，官方 iframe 加载
+ * 完成后整层隐藏。
+ */
+.instant-preview {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  background: #ffffff;
+  pointer-events: none;
+  user-select: none;
+}
+
+.instant-backdrop {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.instant-snapshot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 400px;
+  height: 647.06px;
+  border: 0;
+  background: #ffffff;
+  opacity: 0;
+  transform: scale(0.9275);
+  transform-origin: 0 0;
+}
+
+.instant-preview.has-snapshot .instant-snapshot {
+  opacity: 1;
+}
+
+/* 仅断网/失败时显示；加载期间不出现任何加载提示。 */
+.status {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  background: #ffffff;
+  text-align: center;
+}
+
+.status__loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.status__spinner {
+  display: none;
+  width: 28px;
+  height: 28px;
+  border: 3px solid #dbe6ff;
+  border-top-color: #2f7bff;
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+.status__title {
+  margin: 0;
+  color: #1f2329;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.status__detail {
+  margin: 0;
+  color: #646a73;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.status__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 200px;
+  margin-top: 4px;
+}
+
+.button {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid #d0d7e2;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f2329;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.button--primary {
+  border-color: #2f7bff;
+  background: #2f7bff;
+  color: #ffffff;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

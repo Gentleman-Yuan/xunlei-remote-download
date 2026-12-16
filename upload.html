@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>发送到迅雷远程下载</title>
+    <link rel="stylesheet" href="upload.css" />
+  </head>
+  <body>
+    <div class="app" id="app" data-state="pending">
+      <header class="topbar">
+        <span class="brand-icon" aria-hidden="true">
+          <img src="icons/icon48.png" alt="" width="26" height="26" />
+        </span>
+        <div class="status-copy">
+          <div class="eyebrow">
+            <span class="eyebrow__label">迅雷远程下载</span>
+            <span class="phase-badge" id="phase-badge">正在发送</span>
+          </div>
+          <h1 class="status-title" id="status-title">正在发送到远程下载…</h1>
+          <p class="status-detail" id="status-detail">
+            正在打开迅雷官方发送页，请稍候。
+          </p>
+        </div>
+        <button class="close-button" id="close-button" type="button" title="关闭窗口" aria-label="关闭窗口">
+          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+            <path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+      </header>
+
+      <main class="stage" id="stage">
+        <div class="stage-loading" aria-hidden="true">
+          <span class="spinner"></span>
+          <span>正在连接迅雷远程下载…</span>
+        </div>
+        <iframe
+          class="remote-frame"
+          id="remote-frame"
+          title="迅雷远程下载发送页"
+          allow="clipboard-read; clipboard-write"
+        ></iframe>
+        <section class="overlay" id="overlay" hidden>
+          <div class="overlay__card">
+            <div class="overlay__icon" id="overlay-icon" aria-hidden="true">!</div>
+            <h2 class="overlay__title" id="overlay-title"></h2>
+            <p class="overlay__detail" id="overlay-detail"></p>
+            <button class="button button--primary" id="overlay-action" type="button"></button>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script src="link-utils.js"></script>
+    <script src="upload.js"></script>
+  </body>
+</html>

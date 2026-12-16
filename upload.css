@@ -1,0 +1,481 @@
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --blue: #2f7bff;
+  --blue-deep: #1f66e5;
+  --blue-soft: #edf4ff;
+  --ink: #1f2329;
+  --muted: #687181;
+  --line: #e6ebf3;
+  --surface: #f4f7fb;
+  --success: #0f9d6b;
+  --success-soft: #eaf8f2;
+  --amber: #b26a00;
+  --amber-soft: #fff5e6;
+  --danger: #d14343;
+  --danger-soft: #ffefef;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+button {
+  font: inherit;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--surface);
+}
+
+/* 顶部状态条：和现有 popup/dropdown 共用同一套字号、颜色、边框语言。 */
+.topbar {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 90px;
+  padding: 14px 14px 14px 18px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.topbar::after {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  content: "";
+  opacity: 0;
+  background: linear-gradient(90deg, rgba(47, 123, 255, 0), var(--blue), rgba(47, 123, 255, 0));
+  background-size: 200% 100%;
+}
+
+.app[data-state="pending"] .topbar::after,
+.app[data-state="login"] .topbar::after,
+.app[data-state="parsing"] .topbar::after,
+.app[data-state="submitting"] .topbar::after {
+  opacity: 1;
+  animation: topbar-progress 1.6s linear infinite;
+}
+
+@keyframes topbar-progress {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.brand-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid #dbe8ff;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #f4f9ff, #e7f1ff);
+  box-shadow: 0 3px 8px rgba(47, 123, 255, 0.1);
+}
+
+.brand-icon img {
+  display: block;
+  border-radius: 7px;
+}
+
+.status-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+  line-height: 18px;
+}
+
+.eyebrow__label {
+  color: #8a93a3;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.phase-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue-deep);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.phase-badge::before {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
+.app[data-state="pending"] .phase-badge::before,
+.app[data-state="parsing"] .phase-badge::before,
+.app[data-state="submitting"] .phase-badge::before {
+  animation: badge-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes badge-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.app[data-state="success"] .phase-badge {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.app[data-state="manual"] .phase-badge {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.app[data-state="error"] .phase-badge {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.app[data-state="success"] .brand-icon {
+  border-color: #c8ecdf;
+  background: linear-gradient(145deg, #f7fffb, #e8f8f1);
+  box-shadow: 0 3px 8px rgba(15, 157, 107, 0.1);
+}
+
+.status-title {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 23px;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-detail {
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.close-button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  align-self: flex-start;
+  width: 32px;
+  height: 32px;
+  margin-top: -2px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #8a93a3;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.close-button:hover {
+  background: #f1f4f9;
+  color: var(--ink);
+}
+
+.close-button:focus-visible,
+.button:focus-visible {
+  outline: 2px solid rgba(47, 123, 255, 0.45);
+  outline-offset: 2px;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 0%, #ffffff 0%, #f4f7fb 58%, #edf2f9 100%);
+}
+
+.stage-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.stage.is-ready .stage-loading {
+  display: none;
+}
+
+.spinner {
+  width: 24px;
+  height: 24px;
+  border: 2.5px solid #d8e3f7;
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/*
+ * 官方发送页保持 400×647.06 的设计视口，由 upload.js 按 stage 实际尺寸等比缩放居中。
+ * iframe 在 HTML 中没有初始 src；收到发送请求（storage.session）后才加载官方地址。
+ */
+.remote-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 400px;
+  height: 647.06px;
+  border: 0;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow:
+    0 16px 38px rgba(31, 45, 70, 0.1),
+    0 2px 8px rgba(31, 45, 70, 0.05);
+  opacity: 0;
+  transform-origin: 0 0;
+  transition: opacity 0.18s ease;
+}
+
+.stage.is-ready .remote-frame {
+  opacity: 1;
+}
+
+.overlay {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(244, 247, 251, 0.95);
+  backdrop-filter: blur(6px);
+}
+
+.overlay[hidden] {
+  display: none;
+}
+
+.overlay__card {
+  width: min(336px, 100%);
+  padding: 28px 24px 24px;
+  border: 1px solid rgba(223, 230, 241, 0.9);
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: 0 16px 38px rgba(31, 45, 70, 0.08);
+  text-align: center;
+}
+
+.overlay__icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  margin: 0 auto 14px;
+  border-radius: 14px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.app[data-state="manual"] .overlay__icon {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.overlay__title {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 24px;
+}
+
+.overlay__detail {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.button {
+  height: 36px;
+  min-width: 108px;
+  margin-top: 20px;
+  padding: 0 18px;
+  border: 1px solid #d0d5dd;
+  border-radius: 9px;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.button:hover {
+  background: #f5f7fa;
+}
+
+.button--primary {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #ffffff;
+  box-shadow: 0 5px 12px rgba(47, 123, 255, 0.22);
+}
+
+.button--primary:hover {
+  border-color: var(--blue-deep);
+  background: var(--blue-deep);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app .topbar::after,
+  .app .phase-badge::before,
+  .spinner {
+    animation: none;
+  }
+  .remote-frame {
+    transition: none;
+  }
+}
+
+/*
+ * 右键发送复用原生 action popup 时，Chrome 不提供独立窗口尺寸（最高 600px）。
+ * 固定为与左键主页相同的 371×600：原生 action popup 不再为了容纳 400px 设计稿
+ * 额外加宽，避免官方界面两侧出现整条空白。进入官方确认/交互阶段后收起扩展状态栏，
+ * 去掉周边留白和圆角阴影，约 370.91×600 的官方界面等比铺满整个原生弹窗，无裁切、
+ * 无滚动条。准备中/错误状态仍保留紧凑状态栏，便于说明进度和展示错误。
+ * 独立窗口回退模式没有该 class，继续使用原来的 90px 状态条与大留白。
+ */
+html.surface-action-popup,
+html.surface-action-popup body {
+  width: 371px;
+  height: 600px;
+}
+
+.surface-action-popup .topbar {
+  gap: 10px;
+  min-height: 62px;
+  padding: 4px 12px 4px 14px;
+}
+
+.surface-action-popup .brand-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+}
+
+.surface-action-popup .brand-icon img {
+  width: 21px;
+  height: 21px;
+}
+
+.surface-action-popup .eyebrow {
+  gap: 6px;
+  margin-bottom: 1px;
+  line-height: 15px;
+}
+
+.surface-action-popup .eyebrow__label {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.surface-action-popup .phase-badge {
+  gap: 4px;
+  padding: 0 7px;
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.surface-action-popup .status-title {
+  font-size: 16px;
+  line-height: 21px;
+}
+
+.surface-action-popup .status-detail {
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 15px;
+}
+
+.surface-action-popup .close-button {
+  width: 30px;
+  height: 30px;
+  margin-top: -3px;
+}
+
+/* 官方确认界面展开态：只保留官方页面，窗口仍锚定工具栏且不超过原生 600px 高度上限。 */
+.surface-action-popup.is-focus-stage .topbar {
+  display: none;
+}
+
+/* 交互展开态：官方页直接贴满原生弹窗，去掉扩展壳的圆角与投影，不露出侧边底色。 */
+.surface-action-popup.is-focus-stage .remote-frame {
+  border-radius: 0;
+  box-shadow: none;
+}

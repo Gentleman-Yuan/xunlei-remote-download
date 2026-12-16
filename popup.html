@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>迅雷-远程下载</title>
+  <link rel="preconnect" href="https://pan.xunlei.com">
+  <link rel="preconnect" href="https://i.xunlei.com">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <iframe
+      id="remote-frame"
+      class="remote-frame"
+      title="迅雷远程设备"
+      scrolling="auto"
+      allowtransparency="true"
+    ></iframe>
+
+    <!-- 首帧占位：优先展示上次已登录界面的本机静态快照；首次使用/无快照时只显示
+         中性的品牌背景，不再把登录页当作每次打开的面板底图。 -->
+    <div id="instant-preview" class="instant-preview" aria-hidden="true">
+      <img
+        id="instant-backdrop"
+        class="instant-backdrop"
+        src="instant/backdrop.png"
+        alt=""
+        draggable="false"
+      />
+      <iframe
+        id="instant-snapshot"
+        class="instant-snapshot"
+        title=""
+        tabindex="-1"
+        sandbox="allow-same-origin"
+      ></iframe>
+    </div>
+
+    <div id="status" class="status" role="alert" aria-live="assertive" hidden>
+      <div class="status__loading">
+        <span class="status__spinner" aria-hidden="true"></span>
+        <p id="status-title" class="status__title">无法连接到迅雷服务器</p>
+      </div>
+      <p id="status-detail" class="status__detail" hidden></p>
+      <div id="status-actions" class="status__actions" hidden>
+        <button id="retry-button" class="button button--primary" type="button">重新加载</button>
+        <button id="open-tab-button" class="button" type="button">在新标签页打开</button>
+      </div>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
