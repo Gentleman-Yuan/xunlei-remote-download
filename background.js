@@ -4,7 +4,7 @@ importScripts('link-utils.js');
 
 /*
  * 迅雷-远程下载 · Chrome MV3
- * v2.5.0：左键主页与右键发送共用 Chrome 原生 action popup。
+ * v2.0.0：左键主页与右键发送共用 Chrome 原生 action popup。
  *
  * - 由 Chrome 把 popup.html 锚定在扩展按钮下方显示；点击按钮、点击页面其它位置、
  *   按 Esc 或切换窗口时，由浏览器收起并销毁该面板。不会创建常驻 Window，
@@ -20,6 +20,10 @@ importScripts('link-utils.js');
 const UPLOAD_PAGE_URL = chrome.runtime.getURL('upload.html');
 const UPLOAD_POPUP_PAGE = 'upload.html?surface=popup';
 const HOME_POPUP_PAGE = 'popup.html';
+const SNAPSHOT_KEY = 'remoteUiSnapshot';
+const SNAPSHOT_QUERY_PARAM = 'snapshot';
+const SNAPSHOT_VERSION = 1;
+const MAX_SNAPSHOT_LENGTH = 2 * 1024 * 1024;
 
 const PENDING_UPLOAD_KEY = 'pendingUpload';
 const UPLOAD_WINDOW_KEY = 'uploadWindowId';
@@ -28,6 +32,7 @@ const PENDING_TORRENT_KEY = 'pendingTorrentFile';
 // storage.session 默认配额 10 MB；3 MB 原始字节转 base64 后约 4 MB，留足余量。
 // 常见 .torrent 只有几十 KB 到几百 KB；超限会明确提示而不发送错误链接。
 const MAX_TORRENT_BYTES = 3 * 1024 * 1024;
+const INSPECTION_TIMEOUT_MS = 15000;
 const UPLOAD_WINDOW_WIDTH = 460;
 const UPLOAD_WINDOW_HEIGHT = 800;
 const ALLOWED_UPLOAD_PHASES = new Set([
@@ -45,6 +50,81 @@ const CLOSE_SETTLE_MS = 150;
 // 右键发送窗口：同一时间只保留一个，后续右键请求在已有窗口内更新并重新加载发送页。
 let uploadOperationQueue = Promise.resolve();
 let uploadWindowTracked = null;
+let homePopupPage = HOME_POPUP_PAGE;
+let snapshotUpdateVersion = 0;
+
+/*
+ * 首帧快照镜像存在扩展页 localStorage，后台无法直接访问它来响应关闭期间的
+ * 退出登录/账号切换。这里把权威快照的标识写进 action popup 地址；popup 同步
+ * 绘制前会核对镜像标识。快照更新或清除后，即使旧镜像还在 localStorage，
+ * 下次打开也会因标识不一致而跳过它，只走 chrome.storage.local 的权威检查。
+ */
+function isPreviewableSnapshot(snapshot) {
+  if (
+    !snapshot ||
+    typeof snapshot !== 'object' ||
+    snapshot.version !== SNAPSHOT_VERSION ||
+    typeof snapshot.url !== 'string' ||
+    typeof snapshot.html !== 'string' ||
+    snapshot.html.length > MAX_SNAPSHOT_LENGTH ||
+    !snapshot.html.startsWith('<!doctype html>') ||
+    typeof snapshot.capturedAt !== 'number' ||
+    !Number.isFinite(snapshot.capturedAt)
+  ) {
+    return false;
+  }
+  try {
+    const url = new URL(snapshot.url);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname === 'pan.xunlei.com' &&
+      /^\/yc\//.test(url.pathname) &&
+      !/^\/yc\/login(?:\/|$)/.test(url.pathname)
+    );
+  } catch (error) {
+    return false;
+  }
+}
+
+function snapshotMirrorToken(snapshot) {
+  if (!isPreviewableSnapshot(snapshot)) {
+    return 'none';
+  }
+  return `s${Math.trunc(snapshot.capturedAt)}-${snapshot.html.length}`;
+}
+
+function updateHomePopupPage(snapshot) {
+  const token = snapshotMirrorToken(snapshot);
+  homePopupPage = `${HOME_POPUP_PAGE}?${SNAPSHOT_QUERY_PARAM}=${encodeURIComponent(token)}`;
+  if (chrome.action && typeof chrome.action.setPopup === 'function') {
+    chrome.action.setPopup({ popup: homePopupPage }).catch(() => {});
+  }
+}
+
+async function syncHomePopupPage() {
+  const version = snapshotUpdateVersion;
+  try {
+    const stored = await chrome.storage.local.get(SNAPSHOT_KEY);
+    if (version !== snapshotUpdateVersion) {
+      return;
+    }
+    updateHomePopupPage(stored[SNAPSHOT_KEY]);
+  } catch (error) {
+    if (version === snapshotUpdateVersion) {
+      updateHomePopupPage(null);
+    }
+  }
+}
+
+if (chrome.storage && chrome.storage.onChanged) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local' || !changes[SNAPSHOT_KEY]) {
+      return;
+    }
+    snapshotUpdateVersion += 1;
+    updateHomePopupPage(changes[SNAPSHOT_KEY].newValue);
+  });
+}
 
 // Chrome 的关窗动画是异步的：从发出关闭到 onRemoved 触发之间，窗口仍可能被
 // windows.get / windows.update 当作普通窗口访问。聚焦后短暂观察 onRemoved，
@@ -199,9 +279,7 @@ function createUploadRequestId() {
 
 // 原生 action popup 与工具栏左键使用同一 Surface，Chrome 会把它锚定在扩展按钮下方。
 // 每次后台启动先恢复默认主页，避免上次异常退出时临时指向的上传页残留。
-if (chrome.action && typeof chrome.action.setPopup === 'function') {
-  chrome.action.setPopup({ popup: HOME_POPUP_PAGE }).catch(() => {});
-}
+void syncHomePopupPage();
 async function hasOpenUploadActionPopup() {
   if (!chrome.runtime || typeof chrome.runtime.getContexts !== 'function') {
     return false;
@@ -235,7 +313,7 @@ async function openUploadInActionPopup(requestId) {
       await chrome.action.openPopup();
     } finally {
       // 只决定本次新面板加载哪个页面；已经打开的上传面板不会被恢复动作关闭。
-      await chrome.action.setPopup({ popup: HOME_POPUP_PAGE }).catch(() => {});
+      await chrome.action.setPopup({ popup: homePopupPage }).catch(() => {});
     }
     return 'created';
   } catch (error) {
@@ -402,13 +480,14 @@ async function requestLinkInspectionPermission(link) {
  * - 其他响应只窥探开头，不是种子立即取消并回到普通链接发送；
  * - 超过 3 MB 的非种子响应不会下载完整内容；声明为种子但超限则报错不发送。
  */
-async function inspectLinkForTorrent(link) {
+async function inspectLinkForTorrentWithSignal(link, signal) {
   let response;
   try {
     response = await fetch(link, {
       credentials: 'include',
       cache: 'no-store',
       redirect: 'follow',
+      signal,
     });
   } catch (error) {
     return { kind: 'link' };
@@ -486,7 +565,7 @@ async function inspectLinkForTorrent(link) {
       chunks.push(value);
       if (!sniffed && total >= 8192) {
         if (
-          !XLRemoteLinks.looksLikeTorrentBytes(concatChunks(chunks, total))
+          !XLRemoteLinks.looksLikeTorrentPrefix(concatChunks(chunks, total))
         ) {
           try {
             await reader.cancel();
@@ -517,6 +596,22 @@ async function inspectLinkForTorrent(link) {
   }
   const name = XLRemoteLinks.normalizeTorrentFilename(headerName, link);
   return { kind: 'torrent', name, bytes };
+}
+
+async function inspectLinkForTorrent(link) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), INSPECTION_TIMEOUT_MS);
+  try {
+    return await inspectLinkForTorrentWithSignal(link, controller.signal);
+  } catch (error) {
+    // 授权/读取超时或连接中断时按普通链接发送，避免界面永久停在“正在检查”。
+    return { kind: 'link' };
+  } finally {
+    clearTimeout(timeout);
+    if (!controller.signal.aborted) {
+      controller.abort();
+    }
+  }
 }
 
 async function finishUploadInspection(requestId, inspection) {
@@ -646,15 +741,19 @@ async function buildUploadInstruction(message, sender) {
   };
 }
 
-async function updateUploadPhase(message) {
+async function updateUploadPhase(message, sender) {
   if (
     !message ||
     typeof message.requestId !== 'string' ||
-    !ALLOWED_UPLOAD_PHASES.has(message.phase)
+    !ALLOWED_UPLOAD_PHASES.has(message.phase) ||
+    !sender
   ) {
     return { ok: false };
   }
-  const stored = await chrome.storage.session.get(PENDING_UPLOAD_KEY);
+  const stored = await chrome.storage.session.get([
+    PENDING_UPLOAD_KEY,
+    UPLOAD_WINDOW_KEY,
+  ]);
   const pending = stored[PENDING_UPLOAD_KEY];
   if (
     !pending ||
@@ -664,6 +763,18 @@ async function updateUploadPhase(message) {
     pending.phase === 'success' ||
     pending.phase === 'error'
   ) {
+    return { ok: false };
+  }
+  const hasTab = Boolean(sender.tab);
+  const ownerId =
+    typeof uploadWindowTracked === 'number'
+      ? uploadWindowTracked
+      : stored[UPLOAD_WINDOW_KEY];
+  if (hasTab) {
+    if (typeof ownerId !== 'number' || sender.tab.windowId !== ownerId) {
+      return { ok: false };
+    }
+  } else if (!isNativeUploadPopupSender(sender, message.requestId)) {
     return { ok: false };
   }
 
@@ -719,7 +830,7 @@ async function handleUploadMessage(message, sender) {
     return enqueueUploadOperation(() => buildUploadInstruction(message, sender));
   }
   if (message.type === 'remote-upload:phase') {
-    return enqueueUploadOperation(() => updateUploadPhase(message));
+    return enqueueUploadOperation(() => updateUploadPhase(message, sender));
   }
   if (message.type === 'remote-upload:get-torrent') {
     return enqueueUploadOperation(() =>
@@ -793,41 +904,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, active: false });
     });
   return true;
-});
-
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (!changeInfo.url) {
-    return;
-  }
-  let pathname;
-  try {
-    pathname = new URL(changeInfo.url).pathname;
-  } catch (error) {
-    return;
-  }
-  if (pathname !== '/yc/home' && pathname !== '/yc/home/') {
-    return;
-  }
-  enqueueUploadOperation(async () => {
-    const stored = await chrome.storage.session.get([
-      PENDING_UPLOAD_KEY,
-      UPLOAD_SESSION_KEY,
-    ]);
-    const pending = stored[PENDING_UPLOAD_KEY];
-    const uploadSession = stored[UPLOAD_SESSION_KEY];
-    if (
-      !pending ||
-      pending.phase !== 'submitting' ||
-      !uploadSession ||
-      uploadSession.tabId !== tabId
-    ) {
-      return;
-    }
-    const next = Object.assign({}, pending, { phase: 'success' });
-    delete next.detail;
-    await chrome.storage.session.set({ [PENDING_UPLOAD_KEY]: next });
-    await chrome.storage.session.remove(PENDING_TORRENT_KEY);
-  }).catch(() => {});
 });
 
 const SEND_LINK_MENU_ID = 'send-link-to-remote-download';

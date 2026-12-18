@@ -11,7 +11,13 @@
  * 1. /yc/login：只上报“等待登录”，不读取/填写账号；登录完成后由脚本回到发送地址。
  * 2. /yc/upload/：等官方页面自己预填好 taskLink（官方只预填、不提交），脚本触发“确定”。
  * 3. 官方解析后出现文件列表/“立即下载”确认框时停止自动操作，由用户勾选文件并点击“立即下载”。
- * 4. 只监听官方任务创建成功/失败提示并上报，供 upload.html 顶部状态条展示。
+ * 4. 官方页面有时在首次点击“立即下载”时还没收到设备磁盘信息，会弹出
+ *    “无法获取磁盘大小”。这是官方的瞬态提示，不是空间不足或任务创建失败：
+ *    脚本收起该提示，短暂等待后替用户重试刚才已经确认过的“立即下载”，最多 5 次。
+ *    重试仍失败时保留官方提示，由用户稍后手动再点一次；绝不主动发起首次提交。
+ *    若重试到点时“立即下载”正随弹窗短暂重建，会有限等待按钮恢复后继续；
+ *    超过宽限仍无按钮则停止等待并提示手动处理，不把重试无声丢掉。
+ * 5. 只监听官方任务创建成功/失败提示并上报，供 upload.html 顶部状态条展示。
  *
  * 这里只操作当前发送窗口的官方页面；不请求迅雷接口、不读取密码、不跳过会员/频率限制。
  */
@@ -32,6 +38,12 @@
   const SUBMIT_TIMEOUT_MS = 12000;
   const CONFIRM_TIMEOUT_MS = 25000;
   const TORRENT_PARSE_TIMEOUT_MS = 15000;
+  // 官方设备信息由页面后台轮询取得。用户第一次点“立即下载”时可能还没返回，
+  // 此时官方只弹“无法获取磁盘大小”并在本地阻断，没有向 NAS 提交任务。
+  // 与页面内其它弹窗不同，这类提示由独立 Vue 实例挂到 body，重试时会产生新节点。
+  const DISK_INFO_TITLE = '无法获取磁盘大小';
+  const DISK_RETRY_DELAYS_MS = [900, 1500, 2200, 3000, 4000];
+  const DISK_RETRY_MISSING_GRACE_MS = 2000;
   const ERROR_HINTS = [
     '请输入正确的链接地址',
     '非会员暂不支持批量添加下载链接',
@@ -63,6 +75,11 @@
   let inactiveRetries = 0;
   let torrentInjected = false;
   let torrentInjectedAt = 0;
+  const handledDiskDialogs = new WeakSet();
+  let diskRetryAt = 0;
+  let diskRetriesScheduled = 0;
+  let diskRetryExhausted = false;
+  let diskRetryMissingSince = 0;
 
   function send(payload) {
     return chrome.runtime
@@ -170,7 +187,7 @@
     return null;
   }
 
-  function findConfirmButton() {
+  function findConfirmButton(includeDisabled = false) {
     // 官方确认组件里是 div.submit-btn，文本“立即下载”。只点击可见且未禁用的确认按钮。
     const preferred = document.querySelectorAll('.submit-btn');
     const candidates = [...preferred, ...document.querySelectorAll('[role="dialog"] button, .el-dialog button')];
@@ -178,10 +195,42 @@
       if (
         isVisible(element) &&
         elementText(element) === '立即下载' &&
-        !isDisabled(element)
+        (includeDisabled || !isDisabled(element))
       ) {
         return element;
       }
+    }
+    return null;
+  }
+
+  function findDiskInfoDialog() {
+    // 官方 dialog-common 的固定结构：.dialog-common > .content > h2 + p + .buttons。
+    // 只认这一条瞬态提示，不动“剩余空间不足”等真实的容量/账号错误。
+    const dialogs = document.querySelectorAll('.dialog-common');
+    for (const dialog of dialogs) {
+      if (!isVisible(dialog)) {
+        continue;
+      }
+      const titleNode = dialog.querySelector('.content > h2');
+      const bodyNode = dialog.querySelector('.content > p');
+      const title = titleNode ? elementText(titleNode) : '';
+      const body = bodyNode ? elementText(bodyNode) : '';
+      if (
+        title !== DISK_INFO_TITLE ||
+        !body.includes('无法获取磁盘剩余空间') ||
+        !body.includes('请检查网络连接质量')
+      ) {
+        continue;
+      }
+      const button = Array.from(
+        dialog.querySelectorAll('.buttons button')
+      ).find(
+        (item) =>
+          isVisible(item) &&
+          elementText(item) === '我知道了' &&
+          !isDisabled(item)
+      );
+      return { dialog, button };
     }
     return null;
   }
@@ -316,10 +365,80 @@
     }
 
     // 文件选择与下载确认由用户完成；这里只继续监听官方结果。
-    if (isHomePath()) {
-      stopped = true;
-      await report('success', '');
+  }
+
+  async function handleDiskInfoRecovery() {
+    const now = Date.now();
+    const diskDialog = confirmReached ? findDiskInfoDialog() : null;
+
+    if (diskDialog) {
+      if (handledDiskDialogs.has(diskDialog.dialog) || diskRetryExhausted) {
+        return true;
+      }
+      if (!diskDialog.button) {
+        return true;
+      }
+      if (diskRetriesScheduled >= DISK_RETRY_DELAYS_MS.length) {
+        // 自动重试用完，保留这次官方提示和“立即下载”按钮，交给用户手动重试。
+        // 此时保持原有的确认界面，不额外弹出扩展错误层或阻断官方页面。
+        diskRetryExhausted = true;
+        diskRetryAt = 0;
+        return true;
+      }
+
+      // 记下已处理的节点；点击后官方会保留约 300ms 的退场动画，不能重复点。
+      handledDiskDialogs.add(diskDialog.dialog);
+      diskRetryMissingSince = 0;
+      diskRetryAt = now + DISK_RETRY_DELAYS_MS[diskRetriesScheduled];
+      diskRetriesScheduled += 1;
+      // 先隐藏再点官方“我知道了”，让关闭回调正常执行，同时避免错误提示遮挡确认框。
+      diskDialog.dialog.style.setProperty('display', 'none', 'important');
+      diskDialog.button.click();
+      return true;
     }
+
+    if (diskRetryExhausted) {
+      // 用户手动关掉最后的提示后，下一次点击“立即下载”可以重新走自动恢复。
+      diskRetryExhausted = false;
+      diskRetriesScheduled = 0;
+      diskRetryAt = 0;
+      diskRetryMissingSince = 0;
+    }
+
+    if (!confirmReached || !diskRetryAt) {
+      return false;
+    }
+    if (now < diskRetryAt) {
+      return true;
+    }
+
+    const confirmButton = findConfirmButton(true);
+    if (!confirmButton) {
+      // 官方弹窗退场时确认框可能短暂重建。先给一个有限宽限，不能直接丢掉重试。
+      if (!diskRetryMissingSince) {
+        diskRetryMissingSince = now;
+      }
+      if (now - diskRetryMissingSince < DISK_RETRY_MISSING_GRACE_MS) {
+        diskRetryAt = now + POLL_MS;
+        return true;
+      }
+      diskRetryAt = 0;
+      diskRetryMissingSince = 0;
+      await report(
+        'manual',
+        '未找到「立即下载」按钮，请手动查看迅雷页面并确认是否已提交。'
+      );
+      return true;
+    }
+    diskRetryMissingSince = 0;
+    diskRetryAt = 0;
+    if (isDisabled(confirmButton)) {
+      diskRetryAt = now + 400;
+      return true;
+    }
+    // 仅重试用户已经点过的“立即下载”；成功与否仍以官方页面提示为准。
+    confirmButton.click();
+    return true;
   }
 
   async function handleUploadPage(response) {
@@ -332,6 +451,10 @@
     if (feedback && feedback.type === 'success') {
       stopped = true;
       await report('success', '');
+      return;
+    }
+
+    if (await handleDiskInfoRecovery()) {
       return;
     }
 
@@ -399,10 +522,6 @@
     }
 
     // 文件选择与下载确认由用户完成；这里只继续监听官方结果。
-    if (isHomePath()) {
-      stopped = true;
-      await report('success', '');
-    }
   }
 
   async function tick() {
@@ -446,8 +565,13 @@
         return;
       }
       if (isHomePath() && confirmReached) {
-        stopped = true;
-        await report('success', '');
+        // “回到首页”本身不是任务创建成功。只认首页上仍然可见的官方成功/失败提示；
+        // 用户点返回或取消后离开确认页时，不把这次发送误报为成功。
+        const feedback = detectFeedback();
+        if (feedback) {
+          stopped = true;
+          await report(feedback.type, feedback.type === 'error' ? feedback.text : '');
+        }
       }
       return;
     }

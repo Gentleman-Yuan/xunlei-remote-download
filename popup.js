@@ -1,12 +1,15 @@
 'use strict';
 
 /*
- * v2.6.0：作为 action 的 default_popup，由 Chrome 原生锚定在工具栏按钮下方显示/收起。
+ * v2.0.0：作为 action 的 default_popup，由 Chrome 原生锚定在工具栏按钮下方显示/收起。
  * - 先把同步快照（或中性品牌底图）画出来，等第一帧提交后再加载官方 iframe。
  *   Chrome 会等待正在导航的跨域子 frame，立即设置 frame.src 会把整个原生弹窗的
  *   首帧拖到官方页面 load 之后；延后加载可把这段时间留给首帧显示。
  * - 已登录界面快照同时镜像到扩展自己的 localStorage；下次打开时同步读取、同步写入
  *   预览 iframe，赶在浏览器第一次绘制前呈现完整界面，不再先闪一下品牌底图。
+ * - 镜像带快照标识，必须与后台写入 action popup 地址的标识一致才可同步绘制。
+ *   退出登录、切换账号或快照更新发生在面板关闭期间时，旧镜像会直接失效，
+ *   不会先被画到屏幕上，再由异步检查撤下。
  * - 官方 iframe 不急着在 load 时揭开，等页面内容脚本确认官方页已经真正渲染后再切换；
  *   断网/超时才显示错误提示。
  * - 官方登录态、设备与任务列表始终联网实时获取，快照只用于首帧呈现。
@@ -23,6 +26,8 @@ const SNAPSHOT_KEY = 'remoteUiSnapshot';
 const SNAPSHOT_VERSION = 1;
 const MAX_SNAPSHOT_LENGTH = 2 * 1024 * 1024;
 const SNAPSHOT_MIRROR_KEY = 'remoteUiSnapshotMirrorV1';
+const SNAPSHOT_MIRROR_FORMAT = 2;
+const SNAPSHOT_QUERY_PARAM = 'snapshot';
 const REMOTE_READY_MESSAGE = 'xldlRemoteRendered';
 const READY_FALLBACK_MS = 900;
 const DESIGN_WIDTH = 400;
@@ -37,6 +42,9 @@ const statusDetail = document.getElementById('status-detail');
 const statusActions = document.getElementById('status-actions');
 const retryButton = document.getElementById('retry-button');
 const openTabButton = document.getElementById('open-tab-button');
+const currentMirrorToken =
+  new URLSearchParams(window.location.search).get(SNAPSHOT_QUERY_PARAM) ||
+  'none';
 
 let loadTimer = 0;
 let probeController = null;
@@ -118,13 +126,36 @@ function fitFrame() {
   fitElement(snapshotFrame);
 }
 
+function mirrorTokenForSnapshot(snapshot) {
+  if (
+    !snapshot ||
+    typeof snapshot !== 'object' ||
+    typeof snapshot.capturedAt !== 'number' ||
+    !Number.isFinite(snapshot.capturedAt) ||
+    typeof snapshot.html !== 'string' ||
+    !snapshot.html
+  ) {
+    return 'none';
+  }
+  return `s${Math.trunc(snapshot.capturedAt)}-${snapshot.html.length}`;
+}
+
 function readMirroredSnapshot() {
   try {
     const raw = window.localStorage.getItem(SNAPSHOT_MIRROR_KEY);
     if (!raw) {
       return null;
     }
-    const snapshot = JSON.parse(raw);
+    const mirrored = JSON.parse(raw);
+    if (
+      !mirrored ||
+      mirrored.format !== SNAPSHOT_MIRROR_FORMAT ||
+      mirrored.token !== currentMirrorToken
+    ) {
+      // 后台标记权威快照已更新/清除：旧镜像不再参与首帧。
+      return null;
+    }
+    const snapshot = mirrored.snapshot;
     return isPreviewableSnapshot(snapshot) ? snapshot : null;
   } catch (error) {
     return null;
@@ -133,7 +164,14 @@ function readMirroredSnapshot() {
 
 function writeMirroredSnapshot(snapshot) {
   try {
-    window.localStorage.setItem(SNAPSHOT_MIRROR_KEY, JSON.stringify(snapshot));
+    window.localStorage.setItem(
+      SNAPSHOT_MIRROR_KEY,
+      JSON.stringify({
+        format: SNAPSHOT_MIRROR_FORMAT,
+        token: mirrorTokenForSnapshot(snapshot),
+        snapshot,
+      })
+    );
   } catch (error) {
     // 本地镜像写入失败时，仍可从 chrome.storage.local 异步恢复。
   }

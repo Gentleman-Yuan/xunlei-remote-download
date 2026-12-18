@@ -203,11 +203,39 @@
   }
 
   /*
-   * 种子文件辅助函数（v1.8.0）。
+   * 种子文件辅助函数。
    * 有些论坛的附件地址本身只是 forum.php?mod=attachment…，直接交给迅雷会把它
    * 当成普通链接解析。后台可以在用户授予该站点可选权限后先下载附件：确认
-   * 响应/内容确实是 BitTorrent 种子，再把原始字节交给官方上传页的本地上传入口。
+   * 响应/内容确实是合法的 bencode 种子，再把原始字节交给官方上传页的本地上传入口。
    */
+  function looksLikeTorrentPrefix(input) {
+    const bytes =
+      input instanceof Uint8Array
+        ? input
+        : input instanceof ArrayBuffer
+          ? new Uint8Array(input)
+          : new Uint8Array(input || []);
+    if (bytes.length < 3 || bytes[0] !== 0x64) {
+      return false;
+    }
+    // bencode 字典以 d 开头，键必须是字符串，所以前缀应形如 d<十进制长度>:
+    let position = 1;
+    let digits = 0;
+    while (position < bytes.length) {
+      const value = bytes[position];
+      if (value < 0x30 || value > 0x39) {
+        break;
+      }
+      digits += 1;
+      position += 1;
+    }
+    return (
+      digits > 0 &&
+      position < bytes.length &&
+      bytes[position] === 0x3a
+    );
+  }
+
   function looksLikeTorrentBytes(input) {
     const bytes =
       input instanceof Uint8Array
@@ -215,19 +243,200 @@
         : input instanceof ArrayBuffer
           ? new Uint8Array(input)
           : new Uint8Array(input || []);
-    if (bytes.length < 8 || bytes[0] !== 0x64) {
-      // 合法 bencode 种子是一个字典，首字节为 d。
+    const length = bytes.length;
+    if (length < 8 || bytes[0] !== 0x64) {
       return false;
     }
-    const length = Math.min(bytes.length, 65536);
-    let head = '';
-    for (let offset = 0; offset < length; offset += 0x8000) {
-      head += String.fromCharCode.apply(
-        null,
-        bytes.subarray(offset, Math.min(offset + 0x8000, length))
-      );
+
+    let position = 1;
+    let stringStart = 0;
+    let stringLength = 0;
+
+    function isDigit(value) {
+      return value >= 0x30 && value <= 0x39;
     }
-    return /^d\d+:/.test(head) && head.includes('4:info');
+
+    function parseString() {
+      const start = position;
+      let value = 0;
+      let digits = 0;
+      while (position < length && isDigit(bytes[position])) {
+        if (digits >= 10) {
+          return false;
+        }
+        value = value * 10 + bytes[position] - 0x30;
+        digits += 1;
+        position += 1;
+      }
+      if (
+        digits === 0 ||
+        (digits > 1 && bytes[start] === 0x30) ||
+        position >= length ||
+        bytes[position] !== 0x3a ||
+        value > length - position - 1
+      ) {
+        return false;
+      }
+      position += 1;
+      stringStart = position;
+      stringLength = value;
+      position += value;
+      return true;
+    }
+
+    function skipInteger() {
+      position += 1;
+      let negative = false;
+      if (position < length && bytes[position] === 0x2d) {
+        negative = true;
+        position += 1;
+      }
+      if (position >= length || !isDigit(bytes[position])) {
+        return false;
+      }
+      let zero = false;
+      if (bytes[position] === 0x30) {
+        zero = true;
+        position += 1;
+        if (position < length && isDigit(bytes[position])) {
+          return false;
+        }
+      } else {
+        while (position < length && isDigit(bytes[position])) {
+          position += 1;
+        }
+      }
+      if (
+        position >= length ||
+        bytes[position] !== 0x65 ||
+        (negative && zero)
+      ) {
+        return false;
+      }
+      position += 1;
+      return true;
+    }
+
+    function compareKeys(
+      firstStart,
+      firstLength,
+      secondStart,
+      secondLength
+    ) {
+      const shared = Math.min(firstLength, secondLength);
+      for (let index = 0; index < shared; index += 1) {
+        const difference =
+          bytes[firstStart + index] - bytes[secondStart + index];
+        if (difference !== 0) {
+          return difference;
+        }
+      }
+      return firstLength - secondLength;
+    }
+
+    function skipValue(depth) {
+      if (depth > 64 || position >= length) {
+        return false;
+      }
+      const marker = bytes[position];
+      if (marker === 0x69) {
+        return skipInteger();
+      }
+      if (marker === 0x64) {
+        position += 1;
+        let previousStart = -1;
+        let previousLength = 0;
+        while (position < length && bytes[position] !== 0x65) {
+          if (!parseString()) {
+            return false;
+          }
+          const keyStart = stringStart;
+          const keyLength = stringLength;
+          if (
+            previousStart >= 0 &&
+            compareKeys(
+              previousStart,
+              previousLength,
+              keyStart,
+              keyLength
+            ) >= 0
+          ) {
+            return false;
+          }
+          previousStart = keyStart;
+          previousLength = keyLength;
+          if (!skipValue(depth + 1)) {
+            return false;
+          }
+        }
+        if (position >= length || bytes[position] !== 0x65) {
+          return false;
+        }
+        position += 1;
+        return true;
+      }
+      if (marker === 0x6c) {
+        position += 1;
+        while (position < length && bytes[position] !== 0x65) {
+          if (!skipValue(depth + 1)) {
+            return false;
+          }
+        }
+        if (position >= length || bytes[position] !== 0x65) {
+          return false;
+        }
+        position += 1;
+        return true;
+      }
+      if (isDigit(marker)) {
+        return parseString();
+      }
+      return false;
+    }
+
+    let previousKeyStart = -1;
+    let previousKeyLength = 0;
+    let hasInfoDictionary = false;
+    while (position < length && bytes[position] !== 0x65) {
+      if (!parseString()) {
+        return false;
+      }
+      const keyStart = stringStart;
+      const keyLength = stringLength;
+      if (
+        previousKeyStart >= 0 &&
+        compareKeys(
+          previousKeyStart,
+          previousKeyLength,
+          keyStart,
+          keyLength
+        ) >= 0
+      ) {
+        return false;
+      }
+      previousKeyStart = keyStart;
+      previousKeyLength = keyLength;
+      if (
+        keyLength === 4 &&
+        bytes[keyStart] === 0x69 &&
+        bytes[keyStart + 1] === 0x6e &&
+        bytes[keyStart + 2] === 0x66 &&
+        bytes[keyStart + 3] === 0x6f
+      ) {
+        if (position >= length || bytes[position] !== 0x64) {
+          return false;
+        }
+        hasInfoDictionary = true;
+      }
+      if (!skipValue(1)) {
+        return false;
+      }
+    }
+    if (!hasInfoDictionary || position >= length || bytes[position] !== 0x65) {
+      return false;
+    }
+    position += 1;
+    return position === length;
   }
 
   function filenameFromContentDisposition(value) {
@@ -295,6 +504,7 @@
     extractTargets,
     buildUploadUrl,
     getSendMarker,
+    looksLikeTorrentPrefix,
     looksLikeTorrentBytes,
     filenameFromContentDisposition,
     normalizeTorrentFilename,

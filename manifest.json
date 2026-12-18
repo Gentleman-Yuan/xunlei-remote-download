@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "迅雷-远程下载",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "迅雷远程下载：左键原生面板用本机同步快照无闪首帧、后台实时刷新；右键把链接、裸哈希或种子附件直接发送到锚定工具栏的面板，确认时展开更大的官方界面。",
-  "minimum_chrome_version": "116",
+  "minimum_chrome_version": "127",
   "permissions": ["storage", "contextMenus"],
   "host_permissions": ["https://pan.xunlei.com/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
