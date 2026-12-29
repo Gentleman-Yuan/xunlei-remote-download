@@ -13,7 +13,8 @@ importScripts('link-utils.js');
  *   注入悬浮工具条；每次打开面板由 Chrome 重建页面，无法跨收起保留远程 DOM。
  * - 右键发送时临时把 action 的 popup 指向官方发送壳 upload.html?surface=popup，再调用
  *   action.openPopup() 并由 Chrome 直接创建发送面板；随后立即恢复左键默认 popup.html。
- *   Chrome 127+ 支持普通扩展调用 action.openPopup()；更旧浏览器或失败时回退独立窗口。
+ *   Chrome 127+ 支持普通扩展调用 action.openPopup()；短暂失败时先重试并聚焦原窗口，
+ *   不再立刻另开独立窗口。只有浏览器根本没有 openPopup API 时才使用独立窗口回退。
  * - 本后台脚本负责网页右键附件识别、暂存、原生面板切换和状态转发。
  */
 
@@ -39,11 +40,13 @@ const ALLOWED_UPLOAD_PHASES = new Set([
   'login',
   'parsing',
   'confirming',
+  'selection',
   'submitting',
   'success',
   'error',
   'manual',
 ]);
+const ACTION_POPUP_RETRY_DELAYS_MS = [0, 120, 300, 520];
 // 右键发送窗口聚焦后短暂确认窗口没有正在关闭。
 const CLOSE_SETTLE_MS = 150;
 
@@ -298,7 +301,11 @@ async function hasOpenUploadActionPopup() {
   }
 }
 
-async function openUploadInActionPopup(requestId) {
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function openUploadInActionPopup(requestId, windowId) {
   if (!chrome.action || typeof chrome.action.openPopup !== 'function') {
     return false;
   }
@@ -309,20 +316,45 @@ async function openUploadInActionPopup(requestId) {
   }
   try {
     await chrome.action.setPopup({ popup: UPLOAD_POPUP_PAGE });
-    try {
-      await chrome.action.openPopup();
-    } finally {
-      // 只决定本次新面板加载哪个页面；已经打开的上传面板不会被恢复动作关闭。
-      await chrome.action.setPopup({ popup: homePopupPage }).catch(() => {});
+    let opened = false;
+    for (const retryDelay of ACTION_POPUP_RETRY_DELAYS_MS) {
+      if (retryDelay) {
+        await delay(retryDelay);
+      }
+      try {
+        // 直接指定右键所在窗口，避免菜单关闭后该窗口短暂不是 active window
+        // 导致 openPopup() 失败，再被误判成需要另开独立窗口。
+        await chrome.action.openPopup(
+          Number.isInteger(windowId) ? { windowId } : undefined
+        );
+        opened = true;
+        break;
+      } catch (error) {
+        // 极少数情况下 openPopup 已把面板打开但 Promise 仍被拒绝；
+        // 先确认是否已有上传面板，避免重复打开。
+        if (await hasOpenUploadActionPopup()) {
+          opened = true;
+          break;
+        }
+        // 右键菜单关闭瞬间窗口可能短暂失去焦点；聚焦原窗口后再重试。
+        if (Number.isInteger(windowId)) {
+          await chrome.windows
+            .update(windowId, { focused: true })
+            .catch(() => {});
+        }
+      }
     }
-    return 'created';
+    return opened ? 'created' : false;
   } catch (error) {
     return false;
+  } finally {
+    // 只决定本次新面板加载哪个页面；已经打开的上传面板不会被恢复动作关闭。
+    await chrome.action.setPopup({ popup: homePopupPage }).catch(() => {});
   }
 }
 
-async function ensureUploadSurfaceOpen(requestId) {
-  const popupState = await openUploadInActionPopup(requestId);
+async function ensureUploadSurfaceOpen(requestId, windowId) {
+  const popupState = await openUploadInActionPopup(requestId, windowId);
   if (popupState) {
     return {
       created: popupState === 'created',
@@ -330,8 +362,17 @@ async function ensureUploadSurfaceOpen(requestId) {
       windowId: null,
     };
   }
-  const windowResult = await ensureUploadWindowOpen();
-  return Object.assign({ surface: 'window' }, windowResult);
+  // 当前支持的 Chrome 都有 openPopup。短暂失败已经重试过，不再额外创建一个
+  // 独立窗口，否则会出现“工具栏面板 + 左侧多余窗口”的双弹窗。
+  if (!chrome.action || typeof chrome.action.openPopup !== 'function') {
+    const windowResult = await ensureUploadWindowOpen();
+    return Object.assign({ surface: 'window' }, windowResult);
+  }
+  return {
+    created: false,
+    surface: 'action-popup',
+    windowId: null,
+  };
 }
 
 async function ensureUploadWindowOpen() {
@@ -383,7 +424,7 @@ async function ensureUploadWindowOpen() {
   return { created, windowId };
 }
 
-async function deliverUploadRequest(payload) {
+async function deliverUploadRequest(payload, windowId) {
   const now = Date.now();
   const requestId = createUploadRequestId();
   const pending = payload.error
@@ -405,10 +446,10 @@ async function deliverUploadRequest(payload) {
   // 已有 upload.html 通过 storage.onChanged 更新 iframe。
   await chrome.storage.session.remove(PENDING_TORRENT_KEY);
   await chrome.storage.session.set({ [PENDING_UPLOAD_KEY]: pending });
-  return ensureUploadSurfaceOpen(requestId);
+  return ensureUploadSurfaceOpen(requestId, windowId);
 }
 
-async function beginUploadInspection(payload) {
+async function beginUploadInspection(payload, windowId) {
   const requestId = createUploadRequestId();
   const pending = {
     id: requestId,
@@ -418,7 +459,7 @@ async function beginUploadInspection(payload) {
   };
   await chrome.storage.session.remove(PENDING_TORRENT_KEY);
   await chrome.storage.session.set({ [PENDING_UPLOAD_KEY]: pending });
-  const surfaceResult = await ensureUploadSurfaceOpen(requestId);
+  const surfaceResult = await ensureUploadSurfaceOpen(requestId, windowId);
   return { requestId, windowResult: surfaceResult };
 }
 
@@ -862,23 +903,31 @@ function resolveUploadTargets(info) {
 
 async function sendToRemoteDownload(info) {
   const payload = resolveUploadTargets(info || {});
+  const windowId =
+    info && Number.isInteger(info.windowId) ? info.windowId : null;
   if (payload.error) {
-    return enqueueUploadOperation(() => deliverUploadRequest(payload));
+    return enqueueUploadOperation(() =>
+      deliverUploadRequest(payload, windowId)
+    );
   }
   const candidate = payload.targets.length === 1 ? payload.targets[0] : '';
   if (!/^https?:\/\//i.test(candidate)) {
-    return enqueueUploadOperation(() => deliverUploadRequest(payload));
+    return enqueueUploadOperation(() =>
+      deliverUploadRequest(payload, windowId)
+    );
   }
 
   // 只对用户右键/选中的单个 http(s) 链接尝试识别附件。首次访问某站点时
   // 浏览器会弹出该站点的可选访问权限；拒绝后仍按原链接发送，不影响旧用法。
   const granted = await requestLinkInspectionPermission(candidate);
   if (!granted) {
-    return enqueueUploadOperation(() => deliverUploadRequest(payload));
+    return enqueueUploadOperation(() =>
+      deliverUploadRequest(payload, windowId)
+    );
   }
 
   const started = await enqueueUploadOperation(() =>
-    beginUploadInspection(payload)
+    beginUploadInspection(payload, windowId)
   );
   const inspection = await inspectLinkForTorrent(candidate).catch(() => ({
     kind: 'link',

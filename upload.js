@@ -20,6 +20,7 @@ const FOCUS_PHASES = new Set([
   'login',
   'parsing',
   'confirming',
+  'selection',
   'submitting',
   'success',
   'manual',
@@ -61,6 +62,12 @@ const STATUS_BY_PHASE = {
     title: '请选择要下载的文件',
     detail: '在下方迅雷确认框里勾选需要的文件，再点击「立即下载」。',
   },
+  selection: {
+    state: 'manual',
+    badge: '等待勾选',
+    title: '请先勾选要下载的文件',
+    detail: '请勾选文件（可点「全选」），再点「立即下载」',
+  },
   submitting: {
     state: 'submitting',
     badge: '正在创建',
@@ -99,6 +106,7 @@ const overlayIcon = document.getElementById('overlay-icon');
 const overlayTitle = document.getElementById('overlay-title');
 const overlayDetail = document.getElementById('overlay-detail');
 const overlayAction = document.getElementById('overlay-action');
+const stageTip = document.getElementById('stage-tip');
 
 let pending = null;
 let overlayHandler = null;
@@ -139,6 +147,11 @@ function hideOverlay() {
   overlayHandler = null;
 }
 
+function setStageTip(text) {
+  stageTip.textContent = text || '';
+  stageTip.hidden = !text;
+}
+
 function setFocusStage(enabled) {
   const next = Boolean(enabled) && isActionPopupSurface;
   if (focusStage === next) {
@@ -175,6 +188,7 @@ function loadFrame(request) {
 }
 
 function render() {
+  setStageTip('');
   if (!pending) {
     setFocusStage(false);
     setHeader(STATUS_BY_PHASE.pending);
@@ -274,6 +288,9 @@ function render() {
 
   setFocusStage(FOCUS_PHASES.has(pending.phase));
   hideOverlay();
+  if (pending.phase === 'selection' || pending.phase === 'manual') {
+    setStageTip(status.detail);
+  }
   if (frame.dataset.requestId !== pending.id) {
     loadFrame(pending);
   }

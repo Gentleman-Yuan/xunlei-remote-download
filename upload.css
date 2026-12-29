@@ -479,3 +479,30 @@ html.surface-action-popup body {
   border-radius: 0;
   box-shadow: none;
 }
+
+/* 确认阶段不遮挡、不挤占官方页面，只在需要用户勾选或手动处理时浮出提示。 */
+.stage-tip {
+  position: absolute;
+  z-index: 5;
+  top: 10px;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 8px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(24, 31, 43, 0.92);
+  box-shadow: 0 8px 22px rgba(10, 18, 32, 0.24);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.55;
+  text-align: center;
+  pointer-events: none;
+  transform: translateX(-50%);
+  backdrop-filter: blur(8px);
+}
+
+.stage-tip[hidden] {
+  display: none;
+}

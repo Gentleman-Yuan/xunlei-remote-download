@@ -81,6 +81,27 @@
   let diskRetryExhausted = false;
   let diskRetryMissingSince = 0;
 
+  function countSelectedFiles() {
+    let count = 0;
+    for (const icon of document.querySelectorAll('.check-icon')) {
+      if (
+        isVisible(icon) &&
+        (icon.classList.contains('qh-icon-checked') ||
+          icon.classList.contains('qh-icon-danxuanxuanzhong'))
+      ) {
+        count += 1;
+      }
+    }
+    for (const checkbox of document.querySelectorAll(
+      'input[type="checkbox"]:checked'
+    )) {
+      if (isVisible(checkbox)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   function send(payload) {
     return chrome.runtime
       .sendMessage(
@@ -256,6 +277,9 @@
       if (text.includes('任务创建成功')) {
         return { type: 'success', text };
       }
+      if (text.includes('选中文件为空')) {
+        return { type: 'empty-selection', text };
+      }
       if (ERROR_HINTS.some((hint) => text.includes(hint)) || text.includes('失败') || text.includes('错误')) {
         return { type: 'error', text };
       }
@@ -350,7 +374,7 @@
       if (confirmButton) {
         confirmReached = true;
         // 只提示用户选择文件，不代替用户点击“立即下载”。
-        await report('confirming', '');
+        await report(countSelectedFiles() > 0 ? 'confirming' : 'selection', '');
       } else if (
         Date.now() - torrentInjectedAt > CONFIRM_TIMEOUT_MS &&
         !manualReported
@@ -443,6 +467,14 @@
 
   async function handleUploadPage(response) {
     const feedback = detectFeedback();
+    if (
+      feedback &&
+      feedback.type === 'empty-selection' &&
+      countSelectedFiles() === 0
+    ) {
+      await report('selection', '');
+      return;
+    }
     if (feedback && feedback.type === 'error') {
       stopped = true;
       await report('error', feedback.text);
@@ -456,6 +488,15 @@
 
     if (await handleDiskInfoRecovery()) {
       return;
+    }
+
+    if (confirmReached) {
+      const selected = countSelectedFiles();
+      if (selected === 0 && lastReportedPhase !== 'selection') {
+        await report('selection', '');
+      } else if (selected > 0 && lastReportedPhase === 'selection') {
+        await report('confirming', '');
+      }
     }
 
     if (response.mode === 'torrent') {
@@ -510,7 +551,7 @@
       if (confirmButton) {
         confirmReached = true;
         // 官方确认框里可能需要勾选文件；由用户选择后再点击“立即下载”。
-        await report('confirming', '');
+        await report(countSelectedFiles() > 0 ? 'confirming' : 'selection', '');
       } else if (
         Date.now() - submitStartedAt > CONFIRM_TIMEOUT_MS &&
         !manualReported
